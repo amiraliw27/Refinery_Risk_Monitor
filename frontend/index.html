@@ -1,0 +1,520 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Refinery Risk Monitor V1</title>
+
+    <!-- Chart.js from ArvanCloud CDN -->
+    <script src="https://lib.arvancloud.ir/Chart.js/4.2.1/chart.umd.min.js"></script>
+    <!-- Three.js r99 from ArvanCloud CDN -->
+    <script src="https://lib.arvancloud.ir/three.js/r99/three.min.js"></script>
+
+    <style>
+        :root {
+            --bg: #0f0f1a; --card-bg: #1a1a2e; --text: #e0e0e0;
+            --green: #00e676; --yellow: #ffea00; --red: #ff1744;
+            --blue: #00e5ff; --border: #2a2a40;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, sans-serif;
+            background: var(--bg); color: var(--text);
+            padding: 15px 20px;
+            overflow-y: auto;
+        }
+        h1, h2, h3 { margin-top: 0; }
+        h2 {
+            font-size: 1.05rem;
+            border-bottom: 1px solid var(--border);
+            padding-bottom: 6px; margin-bottom: 12px;
+            color: var(--blue);
+        }
+        .kpi-row {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+            gap: 12px; margin-bottom: 15px;
+        }
+        .main-grid {
+            display: grid;
+            grid-template-columns: 2fr 1fr;
+            gap: 15px; margin-bottom: 15px;
+        }
+        .card {
+            background: var(--card-bg);
+            border-radius: 10px; padding: 14px;
+            box-shadow: 0 6px 16px rgba(0,0,0,0.4);
+            border: 1px solid #303050;
+        }
+        .kpi-card { text-align: center; display: flex; flex-direction: column; justify-content: center; }
+        .kpi-value { font-size: 2rem; font-weight: bold; margin: 4px 0; }
+        /* Fixed height containers for charts to prevent vertical stretching */
+        .chart-container {
+            position: relative;
+            width: 100%;
+            height: 200px;            /* Fixed height prevents Chart.js from expanding */
+        }
+        .chart-container canvas {
+            width: 100% !important;
+            height: 100% !important;
+        }
+        #threeContainer {
+            width: 100%;
+            height: 280px;
+            cursor: grab;
+        }
+        #threeContainer:active { cursor: grabbing; }
+        table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
+        th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+        th { color: #888; text-transform: uppercase; font-size: 0.7rem; }
+        .alert-table-container { max-height: 250px; overflow-y: auto; }
+        .pagination {
+            display: flex; justify-content: center; gap: 12px;
+            margin-top: 8px; font-size: 0.8rem;
+        }
+        .pagination button {
+            background: #303050; color: white; border: none;
+            padding: 4px 12px; border-radius: 5px; cursor: pointer;
+        }
+        .pagination button:disabled { opacity: 0.5; cursor: default; }
+        ul { list-style: none; padding-left: 8px; }
+        ul li { padding: 3px 0; font-size: 0.8rem; }
+        @media (max-width: 1024px) {
+            .main-grid { grid-template-columns: 1fr; }
+            .chart-container { height: 180px; }
+            #threeContainer { height: 250px; }
+        }
+    </style>
+</head>
+<body>
+
+    <!-- HEADER -->
+    <div style="text-align: center; margin-bottom: 15px;">
+        <h1 style="color: var(--blue); font-size: 1.8rem; text-transform: uppercase; letter-spacing: 1.5px;">
+            Refinery Risk Monitor V1
+        </h1>
+        <p style="color: #aaa; font-size:0.9rem;">Legacy Analytics Combined with Predictive Machine Learning</p>
+    </div>
+
+    <!-- KPI CARDS -->
+    <div class="kpi-row">
+        <div class="card kpi-card">
+            <h3 style="color: #aaa; font-size:0.8rem;">Total Records</h3>
+            <div class="kpi-value" id="kpiTotal" style="color: var(--blue);">0</div>
+        </div>
+        <div class="card kpi-card">
+            <h3 style="color: #aaa; font-size:0.8rem;">Critical Alerts</h3>
+            <div class="kpi-value" id="kpiAlerts" style="color: var(--red);">0</div>
+        </div>
+        <div class="card kpi-card">
+            <h3 style="color: #aaa; font-size:0.8rem;">Avg Risk Score</h3>
+            <div class="kpi-value" id="kpiRisk" style="color: var(--yellow);">--</div>
+        </div>
+        <div class="card kpi-card">
+            <h3 style="color: #aaa; font-size:0.8rem;">Anomaly Rate (24h)</h3>
+            <div class="kpi-value" id="kpiAnomalyRate" style="color: #ff9500;">--</div>
+        </div>
+        <div class="card kpi-card">
+            <h3 style="color: #aaa; font-size:0.8rem;">System Status</h3>
+            <div class="kpi-value" id="kpiStatus" style="color: var(--green); font-size: 1.2rem; margin-top:6px;">ONLINE</div>
+        </div>
+    </div>
+
+    <!-- TREND + PIE CHARTS -->
+    <div class="main-grid">
+        <div class="card">
+            <h2>Global Live Risk Trend <span style="font-size:0.7rem;color:#888;">(moving avg & anomalies)</span></h2>
+            <div class="chart-container"><canvas id="trendChart"></canvas></div>
+        </div>
+        <div class="card">
+            <h2>Risk Status Distribution</h2>
+            <div class="chart-container"><canvas id="pieChart"></canvas></div>
+        </div>
+    </div>
+
+    <!-- PREDICTION + 3D HEATMAP -->
+    <div class="main-grid">
+        <div class="card">
+            <h2>AI Predicted Risk Trend <span style="font-size:0.7rem;color:#888;">(multi‑step with confidence band)</span></h2>
+            <div class="chart-container"><canvas id="predictChart"></canvas></div>
+        </div>
+        <div class="card">
+            <h2>3D Refinery Heatmap <span style="font-size:0.7rem;color:#888;">(drag to rotate, scroll to zoom)</span></h2>
+            <div id="threeContainer"></div>
+        </div>
+    </div>
+
+    <!-- RANKING, ROOT CAUSES, ALERTS TABLE -->
+    <div class="main-grid">
+        <div class="card">
+            <h2>Top High‑Risk Units</h2>
+            <table>
+                <thead><tr><th>Unit</th><th>Risk</th><th>Status</th></tr></thead>
+                <tbody id="rankingTable"></tbody>
+            </table>
+        </div>
+        <div class="card">
+            <h2>Root Cause Summary</h2>
+            <ul id="rootCauseList"></ul>
+        </div>
+        <div class="card">
+            <h2>Latest Alerts & Root Causes</h2>
+            <div class="alert-table-container">
+                <table>
+                    <thead><tr><th>Unit</th><th>Status</th><th>Risk</th><th>Root Cause</th><th>Timestamp</th></tr></thead>
+                    <tbody id="alertsTable"></tbody>
+                </table>
+            </div>
+            <div class="pagination" id="paginationControls"></div>
+        </div>
+    </div>
+
+    <script>
+        // ==================== CONSTANTS & GLOBALS ====================
+        const API_BASE = "/api";
+        const POLL_MS = 3000;
+
+        let trendChart = null;
+        let pieChart   = null;
+        let predictChart = null;
+
+        let currentUnit = "Distillation Unit A";
+
+        let allAlerts        = [];
+        let currentAlertPage = 1;
+        const ALERTS_PAGE_SIZE = 10;
+
+        let lastAlertWasCritical = false;
+
+        // ==================== CRITICAL ALERT SOUND ====================
+        function playAlertSound() {
+            try {
+                const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                const oscillator = audioCtx.createOscillator();
+                const gainNode    = audioCtx.createGain();
+                oscillator.connect(gainNode);
+                gainNode.connect(audioCtx.destination);
+                oscillator.type = 'square';
+                oscillator.frequency.setValueAtTime(800, audioCtx.currentTime);
+                gainNode.gain.setValueAtTime(0.3, audioCtx.currentTime);
+                oscillator.start(audioCtx.currentTime);
+                oscillator.stop(audioCtx.currentTime + 0.3);
+            } catch(e) {}
+        }
+
+        // ==================== 3D HEATMAP (Three.js r99, custom orbit) ====================
+        let scene3D, camera3D, renderer3D;
+        const unitCubes = {};
+        const unitSprites = {};
+
+        const orbitState = {
+            isDragging: false,
+            prevMouse: { x: 0, y: 0 },
+            theta: Math.PI / 4,
+            phi: Math.PI / 3,
+            radius: 10,
+            target: new THREE.Vector3(0, 0, 0)
+        };
+
+        function initThreeJS() {
+            const container = document.getElementById('threeContainer');
+            if (!container || typeof THREE === 'undefined') return;
+
+            scene3D = new THREE.Scene();
+            scene3D.background = new THREE.Color(0x1a1a2e);
+
+            camera3D = new THREE.PerspectiveCamera(45, container.clientWidth / Math.max(container.clientHeight, 1), 0.1, 1000);
+            updateCameraPosition();
+
+            renderer3D = new THREE.WebGLRenderer({ antialias: true });
+            renderer3D.setSize(container.clientWidth, container.clientHeight);
+            container.appendChild(renderer3D.domElement);
+
+            scene3D.add(new THREE.AmbientLight(0x404040));
+            const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+            dirLight.position.set(5, 10, 5);
+            scene3D.add(dirLight);
+            scene3D.add(new THREE.GridHelper(10, 10, 0x303050, 0x202040));
+
+            container.addEventListener('mousedown', onMouseDown);
+            window.addEventListener('mousemove', onMouseMove);
+            window.addEventListener('mouseup', onMouseUp);
+            container.addEventListener('wheel', onMouseWheel, { passive: false });
+
+            function animate() {
+                requestAnimationFrame(animate);
+                updateCameraPosition();
+                renderer3D.render(scene3D, camera3D);
+            }
+            animate();
+        }
+
+        function updateCameraPosition() {
+            if (!camera3D) return;
+            const r = orbitState.radius;
+            const theta = orbitState.theta;
+            const phi = orbitState.phi;
+            camera3D.position.x = orbitState.target.x + r * Math.sin(phi) * Math.cos(theta);
+            camera3D.position.y = orbitState.target.y + r * Math.cos(phi);
+            camera3D.position.z = orbitState.target.z + r * Math.sin(phi) * Math.sin(theta);
+            camera3D.lookAt(orbitState.target);
+        }
+
+        function onMouseDown(e) {
+            orbitState.isDragging = true;
+            orbitState.prevMouse.x = e.clientX;
+            orbitState.prevMouse.y = e.clientY;
+        }
+
+        function onMouseMove(e) {
+            if (!orbitState.isDragging) return;
+            const deltaX = e.clientX - orbitState.prevMouse.x;
+            const deltaY = e.clientY - orbitState.prevMouse.y;
+            orbitState.theta -= deltaX * 0.005;
+            orbitState.phi   -= deltaY * 0.005;
+            orbitState.phi = Math.max(0.1, Math.min(Math.PI - 0.1, orbitState.phi));
+            orbitState.prevMouse.x = e.clientX;
+            orbitState.prevMouse.y = e.clientY;
+        }
+
+        function onMouseUp(e) {
+            orbitState.isDragging = false;
+        }
+
+        function onMouseWheel(e) {
+            e.preventDefault();
+            orbitState.radius += e.deltaY * 0.01;
+            orbitState.radius = Math.max(3, Math.min(20, orbitState.radius));
+        }
+
+        function update3DHeatmap(heatmapData) {
+            if (!scene3D || !heatmapData.length) return;
+
+            Object.values(unitCubes).forEach(cube => scene3D.remove(cube));
+            Object.values(unitSprites).forEach(sprite => scene3D.remove(sprite));
+            for (let key in unitCubes) delete unitCubes[key];
+            for (let key in unitSprites) delete unitSprites[key];
+
+            const spacing = 2.5;
+            const startX = -((heatmapData.length - 1) * spacing) / 2;
+
+            heatmapData.forEach((unit, idx) => {
+                const risk = unit.risk_score;
+                let colorHex = risk <= 30 ? '#00e676' : (risk <= 70 ? '#ffea00' : '#ff1744');
+
+                const geometry = new THREE.BoxGeometry(1.6, 1.6, 1.6);
+                const material = new THREE.MeshStandardMaterial({ color: colorHex });
+                const cube = new THREE.Mesh(geometry, material);
+                cube.position.set(startX + idx * spacing, (risk / 100) * 2, 0);
+                scene3D.add(cube);
+                unitCubes[unit.unit_name] = cube;
+
+                const canvas = document.createElement('canvas');
+                canvas.width = 128; canvas.height = 64;
+                const ctx = canvas.getContext('2d');
+                ctx.fillStyle = '#ffffff';
+                ctx.font = '16px Arial';
+                ctx.textAlign = 'center';
+                ctx.fillText(unit.unit_name.split(' ')[0], 64, 32);
+                const texture = new THREE.CanvasTexture(canvas);
+                const spriteMaterial = new THREE.SpriteMaterial({ map: texture });
+                const sprite = new THREE.Sprite(spriteMaterial);
+                sprite.position.copy(cube.position);
+                sprite.position.y += 1.4;
+                sprite.scale.set(2, 1, 1);
+                scene3D.add(sprite);
+                unitSprites[unit.unit_name] = sprite;
+            });
+        }
+
+        // ==================== PAGINATION ====================
+        function renderAlertsPage() {
+            const start = (currentAlertPage - 1) * ALERTS_PAGE_SIZE;
+            const pageAlerts = allAlerts.slice(start, start + ALERTS_PAGE_SIZE);
+            document.getElementById('alertsTable').innerHTML = pageAlerts.map(a => {
+                const color = a.status === 'Critical' ? 'var(--red)' : 'var(--yellow)';
+                return `<tr><td>${a.unit_name}</td><td style="color:${color}; font-weight:bold;">${a.status}</td><td>${a.risk_score.toFixed(1)}</td><td>${a.root_cause || 'N/A'}</td><td>${new Date(a.timestamp).toLocaleString()}</td></tr>`;
+            }).join('');
+            const totalPages = Math.ceil(allAlerts.length / ALERTS_PAGE_SIZE);
+            document.getElementById('paginationControls').innerHTML = totalPages <= 1 ? '' : `
+                <button ${currentAlertPage === 1 ? 'disabled' : ''} onclick="changePage(-1)">Previous</button>
+                <span>Page ${currentAlertPage} of ${totalPages}</span>
+                <button ${currentAlertPage === totalPages ? 'disabled' : ''} onclick="changePage(1)">Next</button>`;
+        }
+
+        function changePage(delta) {
+            const totalPages = Math.ceil(allAlerts.length / ALERTS_PAGE_SIZE);
+            const newPage = currentAlertPage + delta;
+            if (newPage >= 1 && newPage <= totalPages) {
+                currentAlertPage = newPage;
+                renderAlertsPage();
+            }
+        }
+
+        // ==================== KPI ====================
+        async function updateKPIs() {
+            const res = await fetch(`${API_BASE}/stats`);
+            const s = await res.json();
+            document.getElementById('kpiTotal').innerText = s.total_records ?? 0;
+            document.getElementById('kpiAlerts').innerText = s.critical_alerts ?? 0;
+            document.getElementById('kpiRisk').innerText = (s.average_risk ?? 0).toFixed(1);
+            const aRes = await fetch(`${API_BASE}/anomaly-rate`);
+            const aData = await aRes.json();
+            document.getElementById('kpiAnomalyRate').innerText = (aData.anomaly_rate ?? 0).toFixed(1) + '%';
+        }
+
+        // ==================== TREND CHART ====================
+        async function updateTrendChart() {
+            const res = await fetch(`${API_BASE}/data?limit=30`);
+            const data = await res.json();
+            if (!data.length) return;
+
+            const sorted = [...data].reverse();
+            const labels = sorted.map(d => new Date(d.timestamp).toLocaleTimeString());
+            const scores = sorted.map(d => d.risk_score);
+            const ma = scores.map((v, i, arr) => i < 2 ? null : (arr[i-2] + arr[i-1] + v) / 3);
+            currentUnit = data[0].unit_name;
+
+            let anomalyLabels = [];
+            try {
+                const aRes = await fetch(`${API_BASE}/anomalies/${encodeURIComponent(currentUnit)}?limit=30`);
+                anomalyLabels = (await aRes.json()).anomaly || [];
+            } catch(e) {}
+
+            const anomalyPts = [];
+            for (let i = 0; i < scores.length; i++) {
+                if (anomalyLabels[i] === -1) anomalyPts.push({ x: labels[i], y: scores[i] });
+            }
+
+            const datasets = [
+                { label: 'Risk Score', data: scores, borderColor: '#3b82f6', tension: 0.3, fill: false, pointRadius: 1 },
+                { label: 'Moving Avg (3)', data: ma, borderColor: '#f59e0b', borderDash: [3,3], tension: 0.3, fill: false, pointRadius: 1 },
+                { label: 'Anomaly', data: anomalyPts, backgroundColor: 'red', borderColor: 'red', pointRadius: 4, pointStyle: 'triangle', showLine: false }
+            ];
+
+            if (trendChart) {
+                trendChart.data.labels = labels;
+                trendChart.data.datasets = datasets;
+                trendChart.update();
+            } else {
+                const ctx = document.getElementById('trendChart').getContext('2d');
+                trendChart = new Chart(ctx, { type: 'line', data: { labels, datasets }, options: { responsive: true, maintainAspectRatio: false } });
+            }
+            updatePredictionChart(currentUnit);
+        }
+
+        // ==================== PIE CHART ====================
+        async function updatePieChart() {
+            const res = await fetch(`${API_BASE}/status-distribution`);
+            const dist = await res.json();
+            const ctx = document.getElementById('pieChart').getContext('2d');
+            const pieData = [dist.Normal, dist.Warning, dist.Critical];
+            if (pieChart) {
+                pieChart.data.datasets[0].data = pieData;
+                pieChart.update();
+            } else {
+                pieChart = new Chart(ctx, { type: 'pie', data: { labels: ['Normal', 'Warning', 'Critical'], datasets: [{ data: pieData, backgroundColor: ['#00e676', '#ffea00', '#ff1744'] }] }, options: { responsive: true, maintainAspectRatio: false } });
+            }
+        }
+
+        // ==================== PREDICTION CHART ====================
+        async function updatePredictionChart(unit) {
+            if (!unit) return;
+            const res = await fetch(`${API_BASE}/predict/${encodeURIComponent(unit)}`);
+            const pred = await res.json();
+            const ctx = document.getElementById('predictChart').getContext('2d');
+            const actLen = pred.actual_scores.length;
+            const predLen = pred.predicted_scores.length;
+            let labels = Array.from({length: actLen + predLen}, (_, i) => i < actLen ? `T${i}` : `P${i-actLen+1}`);
+            const predictedPadded = Array(actLen).fill(null).concat(pred.predicted_scores);
+            let datasets = [
+                { label: 'Historical', data: pred.actual_scores, borderColor: '#10b981', tension: 0.2, fill: false },
+                { label: 'Linear Pred', data: predictedPadded, borderColor: '#ef4444', borderDash: [5,5], tension: 0.2, fill: false }
+            ];
+
+            try {
+                const mlRes = await fetch(`${API_BASE}/predict/ml/multi/${encodeURIComponent(unit)}`);
+                const mlData = await mlRes.json();
+                if (mlData.predictions && mlData.predictions.length) {
+                    const newLabels = [...labels];
+                    const mlMeans = Array(newLabels.length).fill(null);
+                    const mlLower = Array(newLabels.length).fill(null);
+                    const mlUpper = Array(newLabels.length).fill(null);
+
+                    mlData.predictions.forEach((p, idx) => {
+                        const label = `ML${idx+1}`;
+                        newLabels.push(label);
+                        datasets[0].data.push(null);
+                        datasets[1].data.push(null);
+                        mlMeans.push(p.mean);
+                        mlLower.push(p.lower);
+                        mlUpper.push(p.upper);
+                    });
+
+                    datasets.push({ label: 'Confidence Band', data: mlUpper, borderColor: 'transparent', backgroundColor: 'rgba(255,165,0,0.15)', pointRadius: 0, fill: '+1', tension: 0.2 });
+                    datasets.push({ label: 'Lower Bound', data: mlLower, borderColor: 'transparent', backgroundColor: 'transparent', pointRadius: 0, fill: false, tension: 0.2 });
+                    datasets.push({ label: 'ML Mean Prediction', data: mlMeans, borderColor: '#ff9500', backgroundColor: 'transparent', borderDash: [4,4], pointRadius: 2, fill: false, tension: 0.2 });
+                    labels = newLabels;
+                }
+            } catch(e) {}
+
+            if (predictChart) {
+                predictChart.data.labels = labels;
+                predictChart.data.datasets = datasets;
+                predictChart.update();
+            } else {
+                predictChart = new Chart(ctx, { type: 'line', data: { labels, datasets }, options: { responsive: true, maintainAspectRatio: false } });
+            }
+        }
+
+        // ==================== HEATMAP ====================
+        async function updateHeatmap() {
+            const res = await fetch(`${API_BASE}/heatmap`);
+            update3DHeatmap(await res.json());
+        }
+
+        // ==================== RANKING ====================
+        async function updateRanking() {
+            const res = await fetch(`${API_BASE}/top-risky?limit=5`);
+            const data = await res.json();
+            document.getElementById('rankingTable').innerHTML = data.map(u => {
+                const col = u.status === 'Critical' ? 'var(--red)' : (u.status === 'Warning' ? 'var(--yellow)' : 'var(--green)');
+                return `<tr><td>${u.unit_name}</td><td>${u.risk_score.toFixed(1)}</td><td style="color:${col}; font-weight:bold;">${u.status}</td></tr>`;
+            }).join('');
+        }
+
+        // ==================== ROOT CAUSES ====================
+        async function updateRootCauses() {
+            const res = await fetch(`${API_BASE}/root-causes`);
+            const causes = await res.json();
+            const list = document.getElementById('rootCauseList');
+            list.innerHTML = causes.length ? causes.map(c => `<li><strong>${c.cause}</strong>: ${c.count}</li>`).join('') : '<li>No data</li>';
+        }
+
+        // ==================== ALERTS ====================
+        async function updateAlerts() {
+            const res = await fetch(`${API_BASE}/alerts?limit=50`);
+            allAlerts = await res.json();
+            currentAlertPage = 1;
+            renderAlertsPage();
+
+            if (allAlerts.length && allAlerts[0].status === 'Critical' && !lastAlertWasCritical) {
+                playAlertSound();
+                lastAlertWasCritical = true;
+            } else if (allAlerts.length === 0 || allAlerts[0].status !== 'Critical') {
+                lastAlertWasCritical = false;
+            }
+        }
+
+        async function refreshAll() {
+            await Promise.all([updateKPIs(), updateTrendChart(), updatePieChart(), updateHeatmap(), updateRanking(), updateRootCauses(), updateAlerts()]);
+        }
+
+        document.addEventListener('DOMContentLoaded', () => {
+            initThreeJS();
+            refreshAll();
+            setInterval(refreshAll, POLL_MS);
+        });
+    </script>
+</body>
+</html>
